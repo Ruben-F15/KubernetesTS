@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: user-auth-mongo
+  namespace: banking
+
+spec:
+  clusterIP: None # esto convierte el cluster en Headless
+
+  selector:
+    app: user-auth-mongo
+
+  ports:
+    - port: 27017
+      targetPort: 27017

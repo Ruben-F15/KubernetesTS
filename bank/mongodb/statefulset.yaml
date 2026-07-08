@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  name: user-auth-mongo
+  namespace: banking
+
+spec:
+  serviceName: user-auth-mongo
+  replicas: 3
+  selector:
+    matchLabels:
+      app: user-auth-mongo
+
+  template:
+    metadata:
+      labels:
+        app: user-auth-mongo
+
+    spec:
+      containers:
+        - name: mongo
+          image: mongo-rs-uas:1.0
+          imagePullPolicy: Never
+          command:
+            - mongod
+            - --replSet
+            - rs0
+            - --bind_ip_all
+            - --keyFile
+            - /etc/mongo-keyfile
+            - --auth
+          ports:
+            - containerPort: 27017
+          volumeMounts:
+            - name: user-auth-mongo-data
+              mountPath: /data/db
+
+  volumeClaimTemplates:
+    - metadata:
+        name: user-auth-mongo-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi

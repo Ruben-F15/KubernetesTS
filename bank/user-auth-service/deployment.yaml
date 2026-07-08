@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: user-auth
+  namespace: banking
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: user-auth
+
+  template:
+    metadata:
+      labels:
+        app: user-auth
+
+    spec:
+      containers:
+        - name: user-auth
+          image: user-auth-service:1.0
+          imagePullPolicy: Never #en produccion normalmente usamos INotPresent o Always.
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: user-auth-config
+            - secretRef:
+                name: user-auth-secret

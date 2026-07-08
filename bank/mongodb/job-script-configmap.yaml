@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: mongo-init-script
+  namespace: banking
+
+data:
+
+  init-replica.sh: |
+    echo "⏳ Esperando a Mongo..."
+    echo "ADMIN USER: ${MONGO_ROOT_USER_UAS}"
+    echo "ADMIN PASS: ${MONGO_ROOT_PASS_UAS}"
+    # Esperar a que Mongo responda
+    until mongosh --host user-auth-mongo-0.user-auth-mongo:27017 -u ${MONGO_ROOT_USER_UAS} -p ${MONGO_ROOT_PASS_UAS} --authenticationDatabase admin --eval "db.adminCommand('ping').ok" | grep 1; do
+      echo "⏳ Mongo aún no responde..."
+      sleep 2
+    done
+
+
+
+    #COMPROBAMOS QUE EL RS NO ESTÁ INICIALIZADO, Y SI NO, LO INICIALIZAMOS.
+    #mongosh "mongodb://${MONGO_ROOT_USER_UAS}:${MONGO_ROOT_PASS_UAS}@user-auth-mongo-0.user-auth-mongo:27017/admin" <<EOF
+    mongosh --host user-auth-mongo-0.user-auth-mongo:27017 -u ${MONGO_ROOT_USER_UAS} -p ${MONGO_ROOT_PASS_UAS} --authenticationDatabase admin <<EOF
+    try {
+      rs.status()
+      print("ReplicaSet ya inicializado")
+    } catch (e) {
+      print("ReplicaSet no inicializado...")
+      print("Inicializando ReplicaSet...")
+      rs.initiate({
+        _id: "rs0",
+        members: [
+          { _id: 0, host: "user-auth-mongo-0.user-auth-mongo:27017" },
+          { _id: 1, host: "user-auth-mongo-1.user-auth-mongo:27017" },
+          { _id: 2, host: "user-auth-mongo-2.user-auth-mongo:27017" }
+        ]
+      })
+      print("ReplicaSet inicializado correctamente")
+    }
+    EOF
+
+    echo "⏳ Esperando PRIMARY..."
+
+    #esperamos a que haya primary para crear el appuser y poder inicializar la aplicación
+    #conectamos ya usando la URI completa para evitar error NotWritablePrimary
+    until mongosh mongodb://${MONGO_ROOT_USER_UAS}:${MONGO_ROOT_PASS_UAS}@user-auth-mongo-0.user-auth-mongo:27017,user-auth-mongo-1.user-auth-mongo:27017,user-auth-mongo-2.user-auth-mongo:27017/admin?replicaSet=rs0 --eval "db.adminCommand({hello:1}).isWritablePrimary" | grep true; do
+      echo "⏳ Aún no hay PRIMARY..."
+      sleep 2
+    done
+
+    echo "CREANDO APPUSER (si no existe)..."
+    mongosh "mongodb://${MONGO_ROOT_USER_UAS}:${MONGO_ROOT_PASS_UAS}@user-auth-mongo-0.user-auth-mongo:27017,user-auth-mongo-1.user-auth-mongo:27017,user-auth-mongo-2.user-auth-mongo:27017/admin?replicaSet=rs0" <<EOF
+    rs.status()
+    use ${MONGO_DB_UAS}
+    if (!db.getUser("${APP_USER_UAS}")) {
+      db.createUser({
+        user: "${APP_USER_UAS}",
+        pwd: "${APP_PASS_UAS}",
+        roles: [{ role: "readWrite", db: "${MONGO_DB_UAS}" }]
+      })
+      print("Usuario creado")
+    } else {
+      print("Usuario ya existe")
+    }
+    EOF
+    echo "APPUSER LISTO listo"
+    echo "Setup completo"
