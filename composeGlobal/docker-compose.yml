@@ -1,0 +1,331 @@
+## ESTE COMPOSE ES SOLAMENTE PARA GUARDAR, PONER EL CARPETA RAIZ.
+
+services:
+  ################################################
+  #                   INFRA                      #
+  ################################################
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_INTERNAL://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  kafka-ui:
+    image: provectuslabs/kafka-ui
+    ports:
+      - "8085:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    depends_on:
+      - kafka
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  redis:
+    image: redis:8-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml # sobreescribimos la config de la imagen por la nuestra
+      - prometheus_data:/prometheus
+    networks:
+      - microservices-net
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  grafana:
+    image: grafana/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - microservices-net
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+
+
+################################################
+#             APIGATEWAY SERVICE               #
+################################################
+  gateway:
+    build:
+      context: ./apiGateway
+    container_name: gateway
+    ports:
+      - "9000:8080"
+    restart: unless-stopped
+    networks:
+      - microservices-net
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JWT_SECRET: ${SECRET_KEY}
+
+
+################################################
+#               USER AUTH SERVICE              #
+################################################
+  mongo1:
+    build:
+      context: ./userAuthService
+      dockerfile: Dockerfile.mongo
+    container_name: mongo1
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all",  "--keyFile", "/etc/mongo-keyfile", "--auth"]
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo1_data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER_UAS}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASS_UAS}
+    networks:
+      - microservices-net
+
+    healthcheck:
+      test: ["CMD", "mongosh", "-u", "${MONGO_ROOT_USER_UAS}", "-p", "${MONGO_ROOT_PASS_UAS}", "--authenticationDatabase", "admin", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  mongo2:
+    build:
+      context: ./userAuthService
+      dockerfile: Dockerfile.mongo
+    container_name: mongo2
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all",  "--keyFile", "/etc/mongo-keyfile", "--auth"]
+    restart: always
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo2_data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER_UAS}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASS_UAS}
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  mongo3:
+    build:
+      context: ./userAuthService
+      dockerfile: Dockerfile.mongo
+    container_name: mongo3
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all",  "--keyFile", "/etc/mongo-keyfile", "--auth"]
+    restart: always
+    ports:
+      - "27019:27017"
+    volumes:
+      - mongo3_data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER_UAS}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASS_UAS}
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  mongo-init:
+    image: mongo:7
+    depends_on:
+      mongo1:
+        condition: service_healthy
+    volumes:
+      - ./userAuthService/mongo-init:/scripts
+    entrypoint: ["bash", "/scripts/init-replica.sh"]
+    environment:
+      MONGO_ROOT_USER: ${MONGO_ROOT_USER_UAS}
+      MONGO_ROOT_PASS: ${MONGO_ROOT_PASS_UAS}
+      APP_USER: ${MONGO_USER_UAS}
+      APP_PASS: ${MONGO_PASS_UAS}
+      MONGO_DB: ${MONGO_DB_UAS}
+    networks:
+      - microservices-net
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  user-service:
+    build:
+      context: ./userAuthService
+      dockerfile: Dockerfile
+    container_name: user-service
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_MONGODB_URI: mongodb://${MONGO_USER_UAS}:${MONGO_PASS_UAS}@${MONGO_HOSTS_UAS}/${MONGO_DB_UAS}?replicaSet=rs0&readPreference=secondaryPreferred
+      JWT_SECRET: ${SECRET_KEY}
+      JWT_EXPIRATION: 3600000
+    networks:
+      - microservices-net
+
+
+################################################
+#                ACCOUNT SERVICE               #
+################################################
+  account-mysql:
+    image: mysql:9.7
+    container_name: account-mysql
+    ports:
+      - "3306:3306"
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD_AS}
+      MYSQL_DATABASE: ${DB_NAME_AS}
+      MYSQL_USER: ${DB_USERNAME_AS}
+      MYSQL_PASSWORD: ${DB_PASSWORD_AS}
+    volumes:
+      - account_mysql_data:/var/lib/mysql
+    networks:
+      - microservices-net
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-u${DB_USERNAME_AS}", "-p${DB_PASSWORD_AS}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  account-service:
+    build:
+      context: ./accountService
+    container_name: account-service
+    depends_on:
+      account-mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://${DB_HOST_AS}:${DB_PORT_AS}/${DB_NAME_AS}?useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME_AS}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD_AS}
+      JWT_SECRET: ${SECRET_KEY}
+    ports:
+      - "8081:8080"
+    networks:
+      - microservices-net
+
+
+################################################
+#               TRANSFER SERVICE               #
+################################################
+  transfer-mongo:
+    image: mongo:7
+    container_name: transfer-mongo
+    ports:
+      - "27020:27017"
+    restart: always
+    volumes:
+      - transfer_mongo_data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER_TS}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASS_TS}
+    networks:
+      - microservices-net
+    healthcheck:
+      test: [ "CMD", "mongosh", "-u", "${MONGO_ROOT_USER_TS}", "-p", "${MONGO_ROOT_PASS_TS}", "--authenticationDatabase", "admin", "--eval", "db.adminCommand('ping').ok" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  transfer-mongo-init:
+    image: mongo:7
+    container_name: transfer-mongo-init
+    depends_on:
+      transfer-mongo:
+        condition: service_healthy
+    volumes:
+      - ./transferService/mongo-init:/scripts
+    entrypoint: [ "bash", "/scripts/init.sh" ]
+    environment:
+      MONGO_ROOT_USER: ${MONGO_ROOT_USER_TS}
+      MONGO_ROOT_PASS: ${MONGO_ROOT_PASS_TS}
+      APP_USER: ${MONGO_USER_TS}
+      APP_PASS: ${MONGO_PASS_TS}
+      MONGO_DB: ${MONGO_DB_TS}
+    networks:
+      - microservices-net
+
+  #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+  transfer-service:
+    build:
+      context: ./transferService
+      dockerfile: Dockerfile
+    container_name: transfer-service
+    depends_on:
+      transfer-mongo-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    ports:
+      - "8082:8080"
+    environment:
+      SPRING_MONGODB_URI: mongodb://${MONGO_USER_TS}:${MONGO_PASS_TS}@${MONGO_HOSTS_TS}/${MONGO_DB_TS}?authSource=${MONGO_DB_TS}
+      JWT_SECRET: ${SECRET_KEY}
+    networks:
+      - microservices-net
+
+
+
+################################################
+#                   GLOBAL                     #
+################################################
+networks:
+  microservices-net:
+    external: true
+
+volumes:
+  grafana_data:
+    name: grafana_data
+  prometheus_data:
+    name: prometheus_data
+  mongo1_data:
+    name: mongo1_data
+  mongo2_data:
+    name: mongo2_data
+  mongo3_data:
+    name: mongo3_data
+  account_mysql_data:
+    name: account_mysql_data
+  transfer_mongo_data:
+    name: transfer_mongo_data
