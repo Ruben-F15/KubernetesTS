@@ -21,7 +21,7 @@ spec:
       containers:
         - name: user-auth
           image: user-auth-service:1.0
-          imagePullPolicy: Never #en produccion normalmente usamos INotPresent o Always.
+          imagePullPolicy: Never #en produccion normalmente usamos IfNotPresent o Always.
           ports:
             - containerPort: 8080
           envFrom:

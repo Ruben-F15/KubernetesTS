@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: user-auth-mongo-init
+  namespace: banking
+
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+
+  template:
+    metadata:
+      labels:
+        app: user-auth-mongo-init
+
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mongo-init
+          image: mongo-rs-uas:1.0
+          imagePullPolicy: Never
+          command:
+            - bash
+            - /scripts/init-replica.sh
+
+          envFrom:
+            - secretRef:
+                name: mongo-user-auth-secret
+
+          volumeMounts:
+            - name: mongo-init-script
+              mountPath: /scripts
+              readOnly: true
+
+      volumes:
+        - name: mongo-init-script
+          configMap:
+            name: mongo-init-script
+            defaultMode: 0755

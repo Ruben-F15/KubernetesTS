@@ -6,7 +6,6 @@ metadata:
   namespace: banking
 
 data:
-
   init-replica.sh: |
     echo "⏳ Esperando a Mongo..."
     echo "ADMIN USER: ${MONGO_ROOT_USER_UAS}"
@@ -53,10 +52,10 @@ data:
     mongosh "mongodb://${MONGO_ROOT_USER_UAS}:${MONGO_ROOT_PASS_UAS}@user-auth-mongo-0.user-auth-mongo:27017,user-auth-mongo-1.user-auth-mongo:27017,user-auth-mongo-2.user-auth-mongo:27017/admin?replicaSet=rs0" <<EOF
     rs.status()
     use ${MONGO_DB_UAS}
-    if (!db.getUser("${APP_USER_UAS}")) {
+    if (!db.getUser("${MONGO_USER_UAS}")) {
       db.createUser({
-        user: "${APP_USER_UAS}",
-        pwd: "${APP_PASS_UAS}",
+        user: "${MONGO_USER_UAS}",
+        pwd: "${MONGO_PASS_UAS}",
         roles: [{ role: "readWrite", db: "${MONGO_DB_UAS}" }]
       })
       print("Usuario creado")
